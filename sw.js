@@ -1,5 +1,5 @@
 // Recibe los avisos push con la página cerrada y los muestra en la barra de notificaciones.
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', e => e.waitUntil(warmMusic().finally(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', (e) => {
   let d = {};
@@ -27,25 +27,64 @@ async function rango(req, res){
   return new Response(b.slice(i, f + 1), { status: 206, headers: { 'Content-Type': b.type || 'audio/mpeg', 'Content-Range': `bytes ${i}-${f}/${b.size}`, 'Content-Length': f - i + 1, 'Accept-Ranges': 'bytes' } });
 }
 const MUSIC_PAGE = new URL('musica.html', self.registration.scope);
-const MUSIC_STATIC = new Set(['css/styles.css', 'js/supabase-sesion.js', 'js/carnet.js', 'js/musica-audio.js']
+const MUSIC_SHELL = 'moonlight-musica-shell-v1';
+const MUSIC_FILES = ['musica.html', 'css/styles.css', 'luna.jpg', 'favicon.png', 'manifest.webmanifest',
+  'js/musica-offline.js', 'js/supabase-sesion.js', 'js/carnet.js', 'js/musica-audio.js'];
+const MUSIC_STATIC = new Set(MUSIC_FILES.filter(p => p !== 'musica.html')
   .map(path => new URL(path, self.registration.scope).pathname));
 const isMusicPage = url => url.origin === MUSIC_PAGE.origin && url.pathname === MUSIC_PAGE.pathname;
+const isMusicFont = url => (url.origin === 'https://fonts.googleapis.com' && url.pathname === '/css2') ||
+  (url.origin === 'https://fonts.gstatic.com' && url.pathname.startsWith('/s/'));
 
-// Revalida el código de Música al abrir la página, sin tocar las descargas del usuario.
-async function revalidateMusic(request){
-  try { return await fetch(request, { cache: 'no-cache' }); }
-  catch { return fetch(request, { cache: 'force-cache' }); }
+async function warmMusic(){
+  try {
+    const cache = await caches.open(MUSIC_SHELL);
+    const control = new AbortController();
+    const timeout = setTimeout(() => control.abort(), 1500);
+    try {
+      await Promise.allSettled(MUSIC_FILES.map(async path => {
+        const url = new URL(path, self.registration.scope);
+        const response = await fetch(url.href, { cache:'no-cache', signal:control.signal });
+        if (response.ok) await cache.put(url.href, response);
+      }));
+    } finally { clearTimeout(timeout); }
+  } catch { /* No bloquea el resto de Moonlight. */ }
 }
+
+function musicShell(e, key){
+  const task = (async () => {
+    const cache = await caches.open(MUSIC_SHELL);
+    const stored = await cache.match(key);
+    const network = fetch(e.request, { cache:'no-cache' });
+    const updated = network.then(response => {
+      if (response.ok || response.type === 'opaque') cache.put(key, response.clone()).catch(() => {});
+      return response;
+    });
+    e.waitUntil(updated.catch(() => {}));
+    if (!stored){
+      try { return await updated; }
+      catch { return fetch(e.request, { cache:'force-cache' }); }
+    }
+    const online = updated.then(r => r.ok || r.type === 'opaque' ? r : stored, () => stored);
+    let timer;
+    try {
+      return await Promise.race([online, new Promise(resolve => { timer = setTimeout(() => resolve(stored), 1100); })]);
+    } finally { clearTimeout(timer); }
+  })();
+  return task.catch(() => fetch(e.request));
+}
+
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (e.request.mode === 'navigate' && isMusicPage(url)){
-    e.respondWith(revalidateMusic(e.request)); return;
+    // El HTML no depende del parámetro del carnet. No se guarda ese parámetro como clave.
+    e.respondWith(musicShell(e, MUSIC_PAGE.href)); return;
   }
-  if (url.origin === MUSIC_PAGE.origin && MUSIC_STATIC.has(url.pathname) && e.clientId){
+  if (((url.origin === MUSIC_PAGE.origin && MUSIC_STATIC.has(url.pathname)) || isMusicFont(url)) && e.clientId){
     e.respondWith((async () => {
       const client = await self.clients.get(e.clientId);
-      return client && isMusicPage(new URL(client.url)) ? revalidateMusic(e.request) : fetch(e.request);
+      return client && isMusicPage(new URL(client.url)) ? musicShell(e, url.href) : fetch(e.request);
     })()); return;
   }
   if (!e.request.url.includes('/storage/v1/object/public/musica/')) return;
