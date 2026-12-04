@@ -159,6 +159,13 @@
     dialog .dialog-actions{ flex-wrap:wrap }
     #toast{ width:max-content; max-width:calc(100% - 24px); bottom:calc(220px + env(safe-area-inset-bottom)) }
   }
+  .moon{ background-color:#c3b987 }
+  #musicOffline[hidden], #musicOfflineAudio[hidden]{ display:none }
+  .musica-offline #lista,.musica-offline #sinCarnet,.musica-offline #nuevaBtn,.musica-offline #getBtn,.musica-offline #bar{ display:none }
+  #musicOfflineList{ padding:0 12px 12px; display:grid; gap:8px }
+  #musicOfflineList .mb{ text-align:left; overflow-wrap:anywhere; min-height:40px }
+  #musicOfflineAudio{ width:calc(100% - 24px); margin:0 12px 12px }
+  #musicOfflineBack{ margin:0 12px 12px }
 </style>
 </head>
 <body>
@@ -170,6 +177,12 @@
     <p class="subtitle">Crea las playlists que quieras con canciones ya subidas. Hasta 5 de ellas pueden llevar canciones nuevas tuyas (5 por playlist). Al acabar una, suena la siguiente tuya en bucle. Además hay una playlist grupal para todo el team.</p></div></header>
   <p class="admin-only-note" id="sinCarnet" hidden>Para añadir música necesitas abrir esta página con tu carnet. Escuchar, puede cualquiera.</p>
   <p><button class="mb" id="nuevaBtn" type="button" hidden>＋ Nueva playlist</button> <button class="mb" id="getBtn" type="button">🎧 Conseguir canciones</button> <button class="mb" id="instBtn" type="button" hidden>📲 Instalar app</button> <button class="mb" id="reloadBtn" type="button">↻ Recargar página</button></p>
+  <section id="musicOffline" class="pl" aria-live="polite" hidden>
+    <div class="plh"><span class="em" aria-hidden="true">♬</span><div><b>Modo sin conexión</b><small id="musicOfflineStatus"></small></div></div>
+    <div id="musicOfflineList"></div>
+    <audio id="musicOfflineAudio" controls preload="none" hidden></audio>
+    <button class="mb" id="musicOfflineBack" type="button" hidden>Volver a Música en línea</button>
+  </section>
   <div id="lista"></div>
   <p class="vacia" id="oculNote" hidden></p>
 </div>
@@ -243,6 +256,7 @@ document.getElementById('reloadBtn').addEventListener('click', async (event) => 
   location.replace(url.href);
 });
 </script>
+<script src="js/musica-offline.js" async></script>
 <script type="module">
 import { sb } from './js/supabase-sesion.js';
 import { tokenActual, miPerfil } from './js/carnet.js';
@@ -261,14 +275,16 @@ const guardaOc = () => { try { localStorage.setItem('mc_musica_ocultas', JSON.st
 const fmt = s => s ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '';
 
 (function stars(){ const l = $('starsLayer'); for (let i = 0; i < 40; i++){ const s = document.createElement('span'); s.className = 'star'; const z = (Math.random() * 1.6 + .8).toFixed(2); s.style.cssText = `top:${Math.random() * 100}%;left:${Math.random() * 100}%;width:${z}px;height:${z}px`; l.appendChild(s); } })();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 async function carga(){
   const [a, b] = await Promise.all([sb.from('musica_playlists').select('*').order('created_at'), sb.from('musica_canciones').select('*').order('orden')]);
+  if (a.error || b.error) return;
   PL = a.data || []; CA = b.data || [];
   if (yo){ const r = await sb.rpc('musica_privadas', { p_token: tokenActual() }); const d = r.data || {}; const ids = new Set(PL.map(x => x.id)), cid = new Set(CA.map(x => x.id));
     (d.playlists || []).forEach(x => ids.has(x.id) || PL.push(x)); (d.canciones || []).forEach(x => cid.has(x.id) || CA.push(x)); CA.sort((x, y) => x.orden - y.orden); }
   pinta();
+  window.moonOffline?.ready();
+  window.moonOffline?.remember(PL, CA, url, yo);
 }
 const cancs = id => CA.filter(c => c.playlist_id === id);
 // Favoritas e historial (por carnet; sin carnet, en este navegador). Se guardan por ruta de archivo.
@@ -570,7 +586,26 @@ $('lista').addEventListener('click', async e => {
     if (isAdmin){ const r = c.origen !== false ? await sb.from('musica_canciones').delete().eq('path', c.path) : await sb.from('musica_canciones').delete().eq('id', c.id); if (r.error) return toast('No se pudo quitar.'); }
     else { const r = await sb.rpc('musica_cancion_borrar', { p_token: tokenActual(), p_id: c.id }); if (r.data !== 'ok') return toast(MSG[r.data] || 'No se pudo quitar.'); }
     if (c.origen !== false) await limpiaHuerfanos([c.path]); toast(c.origen !== false ? 'Canción quitada (y borrada si estaba en otras playlists).' : 'Canción quitada.'); carga(); }
-  else if (a === 'off'){ b.disabled = true; try { const c = await caches.open('musica-v1'); let n = 0; for (const s of cancs(p.id)){ const u = url(s.path); if (!await c.match(u)){ const r = await fetch(u); if (r.ok) await c.put(u, r); } n++; b.textContent = '⬇ ' + n; } toast('Guardada para escuchar sin conexión.'); } catch (er) { toast('No se pudo guardar sin conexión.'); } b.disabled = false; b.textContent = '✓'; }
+  else if (a === 'off'){
+    b.disabled = true; let n = 0;
+    try {
+      const cache = await caches.open('musica-v1');
+      for (const song of cancs(p.id)){
+        const u = url(song.path);
+        try {
+          if (!await cache.match(u)){
+            const response = await fetch(u);
+            if (!response.ok) continue;
+            await cache.put(u, response);
+          }
+          b.textContent = '⬇ ' + ++n;
+        } catch { /* Continúa con el resto si falla una pista. */ }
+      }
+      await window.moonOffline?.remember(PL, CA, url, yo);
+      toast(n ? `${n} de ${cancs(p.id).length} canciones guardadas sin conexión.` : 'No se pudo guardar ninguna canción.');
+    } catch { toast('No se pudo guardar sin conexión.'); }
+    finally { b.disabled = false; b.textContent = n ? '✓' : '⬇'; }
+  }
 });
 $('bShuf').onclick = () => { const l = publicas(); if (!l.length) return toast('No hay canciones públicas.'); for (let i = l.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
   if (rep === 0){ rep = 2; try { localStorage.setItem('mc_musica_rep', 2); } catch (e) {} pintaRep(); } cola = l; suena(0); toast('Todo mezclado.'); };
