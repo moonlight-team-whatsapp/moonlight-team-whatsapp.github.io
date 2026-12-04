@@ -78,11 +78,20 @@
   #bSeek{ position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; -webkit-appearance:none; appearance:none }
   #bOtro{ margin-bottom:8px; padding:7px 12px; border-radius:12px; background:rgba(98,170,255,.14); border:1px solid rgba(98,170,255,.45); display:flex; gap:10px; align-items:center; font-size:.95rem } #bOtro[hidden]{ display:none } #bOtro span{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
   .wrap{ padding-bottom:150px }
-  @media (max-width:560px){
-    #bar{ padding:10px 14px calc(10px + env(safe-area-inset-bottom)) }
-    #bar .row{ grid-template-columns:auto 1fr auto; grid-template-areas:"ti ti ti" "ctl . rt"; gap:6px 8px } #bar .ti{ grid-area:ti } #bar .ctl{ grid-area:ctl; gap:9px } #bar .rt{ grid-area:rt; gap:6px }
-    #bar .ti b{ font-size:1.1rem } #bar .b{ width:36px; height:36px; font-size:.9rem } #bar .b.p{ width:48px; height:48px; font-size:1.3rem }
-    #bVolR{ width:54px } #bQ{ padding:5px 10px; font-size:.9rem }
+  #bVol[hidden]{ display:none }
+  @media (max-width:680px){
+    #bar{ padding:10px 12px calc(10px + env(safe-area-inset-bottom)) }
+    #bar .row{ grid-template-columns:minmax(0,1fr); grid-template-areas:"ti" "ctl" "rt"; gap:4px }
+    #bar .ti{ grid-area:ti; text-align:center }
+    #bar .ti b{ font-size:1.15rem }
+    #bar .ctl{ grid-area:ctl; justify-content:center; gap:clamp(4px,2vw,12px) }
+    #bar .rt{ grid-area:rt; justify-content:center; gap:4px 8px; flex-wrap:wrap }
+    #bar .b, #bar .b.s{ width:42px; height:42px; font-size:1rem }
+    #bar .b.p{ width:48px; height:48px; font-size:1.3rem }
+    #bar #bQ, #bar #bLet{ min-height:36px; padding:4px 10px; font-size:.95rem }
+    #bVolR{ width:clamp(42px,16vw,76px) }
+    #bar .pr{ gap:6px; margin-top:4px }
+    body:has(#bar.on) .wrap{ padding-bottom:calc(210px + env(safe-area-inset-bottom)) }
   }
 
   .subtitle{ max-width:none !important; font-size:1rem; line-height:1.5 }
@@ -135,6 +144,21 @@
   .sw i{ box-shadow:0 0 10px rgba(150,130,255,.4) }
   #toast{ border-radius:999px; border-color:rgba(246,231,180,.5); background:linear-gradient(180deg,#1a2050,#0d1130); box-shadow:0 0 20px rgba(130,110,255,.4) }
   #nuevaBtn, #instBtn{ font-size:1.05rem }
+  @media (max-width:680px){
+    .plh{ gap:8px; padding:10px }
+    .plh .sp{ display:none }
+    .plh > div{ flex:1 1 calc(100% - 72px); min-width:0; overflow-wrap:anywhere }
+    .plh .em{ width:38px; height:38px; flex:none }
+    .plh .mb{ min-height:38px; max-width:100%; white-space:normal }
+    .tr{ gap:5px; padding:7px 8px }
+    .tr .n{ width:20px; flex:none }
+    .tr .t small{ display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+    .tr button{ width:36px; height:40px; flex:none }
+    dialog{ max-height:calc(100dvh - 24px); overflow:auto }
+    #subeDlg .dialog-inner, #nuevaDlg .dialog-inner{ width:100%; max-width:100% }
+    dialog .dialog-actions{ flex-wrap:wrap }
+    #toast{ width:max-content; max-width:calc(100% - 24px); bottom:calc(220px + env(safe-area-inset-bottom)) }
+  }
 </style>
 </head>
 <body>
@@ -265,7 +289,8 @@ const au = new Audio(); au.preload = 'auto'; let actual = null, cola = [], ci = 
 // Repetir: 0 = para al acabar la canción · 1 = toda la playlist una vez · 2 = bucle de la cola (tus playlists seguidas) · 3 = bucle de todas las playlists públicas
 let rep = 0; try { rep = parseInt(localStorage.getItem('mc_musica_rep'), 10) || 0; } catch (e) {}
 const publicas = () => [...PL.filter(p => p.grupal), ...PL.filter(p => !p.grupal && !p.privada)].flatMap(p => cancs(p.id)).filter(c => !ocultas.has(c.id));
-function colaDe(p){ return rep === 3 ? publicas() : cancs(p.id).filter(c => !ocultas.has(c.id)); }
+// Una playlist privada conserva su propia cola incluso en el modo global (∞).
+function colaDe(p){ return rep === 3 && !p.privada ? publicas() : cancs(p.id).filter(c => !ocultas.has(c.id)); }
 const REP_TXT = ['Repetir: desactivado (se para al terminar la canción)', 'Repetir: reproduce toda la cola una vez y se para', 'Repetir: bucle de toda la cola', 'Repetir: bucle de todas las playlists públicas'];
 function pintaRep(){ const b = $('bRep'); b.classList.toggle('on', rep > 0); $('bRepN').textContent = ['', '1', '', '∞'][rep]; b.title = REP_TXT[rep]; }
 function reArma(){ if (!actual) return; const extras = cola.slice(ci + 1); const p = PL.find(x => x.id === actual.playlist_id); let l = p ? colaDe(p) : []; let i = l.findIndex(x => x.id === actual.id); if (i < 0){ l = [actual, ...l]; i = 0; } const nuevas = extras.filter(c => !l.some(x => x.id === c.id)); l.splice(i + 1, 0, ...nuevas); cola = l; ci = i; pintaQ(); }
