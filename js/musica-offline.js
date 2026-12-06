@@ -7,8 +7,8 @@
   const back = document.getElementById('musicOfflineBack');
   let ready = false, epoch = 0, pendingWrite = 0;
 
-  async function identity(){
-    const token = new URL(location.href).searchParams.get('c') || localStorage.getItem('mc_carnet');
+  const currentToken = () => new URL(location.href).searchParams.get('c') || localStorage.getItem('mc_carnet');
+  async function identity(token = currentToken()){
     if (!token) return { slot: 'moonMusicOffline:guest' };
     const encode = s => new TextEncoder().encode(s);
     const digest = s => crypto.subtle.digest('SHA-256', encode(s));
@@ -32,8 +32,9 @@
   async function remember(playlists, songs, audioURL, member){
     const sequence = ++pendingWrite;
     try {
-      const { slot, key } = await identity();
-      if (key && !member) return;
+      const token = currentToken();
+      const { slot, key } = await identity(token);
+      if (key && !member) return false;
       const cache = await caches.open('musica-v1');
       const available = new Set((await cache.keys()).map(x => x.url));
       const allowed = new Map(playlists.filter(p => !p.privada || (key && p.miembro_id === member)).map(p => [p.id, p.nombre]));
@@ -54,8 +55,10 @@
         for (const byte of new Uint8Array(cipher)) binary += String.fromCharCode(byte);
         data = JSON.stringify({ iv:Array.from(iv), payload:btoa(binary) });
       }
-      if (sequence === pendingWrite) localStorage.setItem(slot, data);
-    } catch { /* No impide escuchar en línea si el navegador restringe el almacenamiento. */ }
+      if (sequence !== pendingWrite || token !== currentToken()) return false;
+      localStorage.setItem(slot, data);
+      return true;
+    } catch { return false; /* No impide escuchar en línea si falla el almacenamiento. */ }
   }
 
   function showOnline(){
@@ -73,13 +76,21 @@
     player.hidden = true;
     document.body.classList.add('musica-offline');
     box.hidden = false;
-    let items = [];
+    let items = [], missing = 0;
     try {
       const [saved, cache] = await Promise.all([readSaved(), caches.open('musica-v1')]);
       const urls = new Set((await cache.keys()).map(x => x.url));
-      if (Array.isArray(saved)) items = saved.filter(x => x && urls.has(x.url));
+      if (Array.isArray(saved)) {
+        items = saved.filter(x => x && urls.has(x.url));
+        missing = saved.length - items.length;
+      }
     } catch { /* Primer arranque o almacenamiento no disponible. */ }
     if (turn !== epoch || box.hidden) return;
+    if (missing){
+      message.textContent += missing === 1
+        ? ' Falta una descarga en este dispositivo.'
+        : ' Faltan ' + missing + ' descargas en este dispositivo.';
+    }
     if (!items.length){
       const empty = document.createElement('p');
       empty.className = 'vacia';
