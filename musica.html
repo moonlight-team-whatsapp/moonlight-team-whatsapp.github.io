@@ -161,6 +161,8 @@
   }
   .moon{ background-color:#c3b987 }
   #musicOffline[hidden], #musicOfflineAudio[hidden]{ display:none }
+  .plh .off-count{ display:block; line-height:1.25 }
+  .plh .off-count:empty{ display:none }
   .musica-offline #lista,.musica-offline #sinCarnet,.musica-offline #nuevaBtn,.musica-offline #getBtn,.musica-offline #bar{ display:none }
   #musicOfflineList{ padding:0 12px 12px; display:grid; gap:8px }
   #musicOfflineList .mb{ text-align:left; overflow-wrap:anywhere; min-height:40px }
@@ -256,7 +258,7 @@ document.getElementById('reloadBtn').addEventListener('click', async (event) => 
   location.replace(url.href);
 });
 </script>
-<script src="js/musica-offline.js" async></script>
+<script src="js/musica-offline.js" defer></script>
 <script type="module">
 import { sb } from './js/supabase-sesion.js';
 import { tokenActual, miPerfil } from './js/carnet.js';
@@ -270,6 +272,34 @@ let plegadas = new Set(); try { plegadas = new Set(JSON.parse(localStorage.getIt
 const plega = id => { plegadas.has(id) ? plegadas.delete(id) : plegadas.add(id); try { localStorage.setItem('mc_musica_plegadas', JSON.stringify([...plegadas])); } catch (e) {} pinta(); };
 if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('app');
 let yo = null, nombre = '', isAdmin = false, PL = [], CA = [], ocultas = new Set();
+let cargaId = 0, catalogoCompleto = false, tokenCatalogo = null, tokenSesion = null;
+let urlsGuardadas = null;
+const descargasEnCurso = new Set();
+
+async function actualizaDescargas(){
+  try {
+    const cache = await caches.open('musica-v1');
+    urlsGuardadas = new Set((await cache.keys()).map(request => request.url));
+  } catch { urlsGuardadas = null; }
+  pintaDescargas();
+}
+
+function pintaDescargas(){
+  for (const section of $('lista').querySelectorAll('section[data-p]')){
+    const boton = section.querySelector('[data-a="off"]'), estado = section.querySelector('[data-off-count]');
+    if (!boton || !estado) continue;
+    const songs = cancs(section.dataset.p);
+    const total = songs.length;
+    const guardadas = urlsGuardadas && songs.filter(song => urlsGuardadas.has(url(song.path))).length;
+    const estadoTexto = guardadas === null ? '' : `${guardadas} de ${total} guardadas`;
+    const ocupado = descargasEnCurso.has(section.dataset.p);
+    boton.textContent = guardadas === total && total > 0 && !ocupado ? '✓' : '⬇';
+    boton.disabled = ocupado;
+    boton.title = ocupado ? 'Guardando canciones' : 'Guardar canciones para escuchar sin conexión';
+    boton.setAttribute('aria-label', boton.title);
+    estado.textContent = (ocupado ? 'Guardando… ' : '') + estadoTexto;
+  }
+}
 try { ocultas = new Set(JSON.parse(localStorage.getItem('mc_musica_ocultas') || '[]')); } catch (e) {}
 const guardaOc = () => { try { localStorage.setItem('mc_musica_ocultas', JSON.stringify([...ocultas])); } catch (e) {} };
 const fmt = s => s ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0') : '';
@@ -277,14 +307,31 @@ const fmt = s => s ? Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padSt
 (function stars(){ const l = $('starsLayer'); for (let i = 0; i < 40; i++){ const s = document.createElement('span'); s.className = 'star'; const z = (Math.random() * 1.6 + .8).toFixed(2); s.style.cssText = `top:${Math.random() * 100}%;left:${Math.random() * 100}%;width:${z}px;height:${z}px`; l.appendChild(s); } })();
 
 async function carga(){
+  const intento = ++cargaId;
+  const carnet = tokenActual(), miembro = carnet === tokenSesion ? yo : null;
+  catalogoCompleto = false;
   const [a, b] = await Promise.all([sb.from('musica_playlists').select('*').order('created_at'), sb.from('musica_canciones').select('*').order('orden')]);
-  if (a.error || b.error) return;
-  PL = a.data || []; CA = b.data || [];
-  if (yo){ const r = await sb.rpc('musica_privadas', { p_token: tokenActual() }); const d = r.data || {}; const ids = new Set(PL.map(x => x.id)), cid = new Set(CA.map(x => x.id));
-    (d.playlists || []).forEach(x => ids.has(x.id) || PL.push(x)); (d.canciones || []).forEach(x => cid.has(x.id) || CA.push(x)); CA.sort((x, y) => x.orden - y.orden); }
+  if (intento !== cargaId || a.error || b.error || !Array.isArray(a.data) || !Array.isArray(b.data)) return;
+  const listas = [...a.data], canciones = [...b.data];
+  let completo = !carnet;
+  if (miembro && carnet){
+    try {
+      const r = await sb.rpc('musica_privadas', { p_token: carnet });
+      if (!r.error && r.data && !Array.isArray(r.data) && typeof r.data === 'object'){
+        const ids = new Set(listas.map(x => x.id)), cid = new Set(canciones.map(x => x.id));
+        (r.data.playlists || []).forEach(x => ids.has(x.id) || listas.push(x));
+        (r.data.canciones || []).forEach(x => cid.has(x.id) || canciones.push(x));
+        canciones.sort((x, y) => x.orden - y.orden);
+        completo = true;
+      }
+    } catch { /* No se usa un catálogo parcial para reemplazar el índice sin conexión. */ }
+  }
+  if (intento !== cargaId || carnet !== tokenActual()) return;
+  PL = listas; CA = canciones; catalogoCompleto = completo; tokenCatalogo = carnet;
   pinta();
+  actualizaDescargas();
   window.moonOffline?.ready();
-  window.moonOffline?.remember(PL, CA, url, yo);
+  if (catalogoCompleto) window.moonOffline?.remember(PL, CA, url, miembro);
 }
 const cancs = id => CA.filter(c => c.playlist_id === id);
 // Favoritas e historial (por carnet; sin carnet, en este navegador). Se guardan por ruta de archivo.
@@ -311,11 +358,12 @@ function pinta(){
   const orden = [...PL.filter(p => p.grupal), ...PL.filter(p => !p.grupal)];
   $('lista').innerHTML = secVirtual('fav', '♥', 'Favoritas', 'Solo tuyas') + secVirtual('hist', '🕘', 'Escuchado recientemente', 'Últimas 24 h') + orden.map(p => {
     const cs = cancs(p.id), mia = yo && p.miembro_id === yo, adm = isAdmin, puede = yo && (p.grupal || mia), lleno = !p.grupal && cs.filter(c => c.origen !== false).length >= 5, conSubidas = PL.filter(x => !x.grupal && x.miembro_id === yo && cancs(x.id).some(c => c.origen !== false)).length;
-    return `<section class="pl${p.grupal ? ' grupal' : ''}${plegadas.has(p.id) ? ' plegada' : ''}" data-p="${p.id}"><div class="plh"><span class="chev">▾</span><span class="em">${esc(p.emoji)}</span><div><b>${esc(p.nombre)}${p.privada ? ' 🔒' : ''}</b><small>${p.grupal ? 'Todo el team' : 'de ' + esc(p.autor || '—') + (p.privada ? ' · privada' : '')} · ${cs.length} canciones${p.grupal ? '' : ' · ' + cs.filter(c => c.origen !== false).length + '/5 subidas'}</small></div><span class="sp"></span>
-      ${cs.length ? `<button class="mb" data-a="play">▶ Escuchar</button><button class="mb" data-a="shuf" title="Aleatorio" aria-label="Aleatorio">🔀</button><button class="mb" data-a="off" title="Guardar para escuchar sin conexión">⬇</button>` : ''}
+    return `<section class="pl${p.grupal ? ' grupal' : ''}${plegadas.has(p.id) ? ' plegada' : ''}" data-p="${p.id}"><div class="plh"><span class="chev">▾</span><span class="em">${esc(p.emoji)}</span><div><b>${esc(p.nombre)}${p.privada ? ' 🔒' : ''}</b><small>${p.grupal ? 'Todo el team' : 'de ' + esc(p.autor || '—') + (p.privada ? ' · privada' : '')} · ${cs.length} canciones${p.grupal ? '' : ' · ' + cs.filter(c => c.origen !== false).length + '/5 subidas'}</small>${cs.length ? '<small class="off-count" data-off-count role="status"></small>' : ''}</div><span class="sp"></span>
+      ${cs.length ? `<button class="mb" data-a="play">▶ Escuchar</button><button class="mb" data-a="shuf" title="Aleatorio" aria-label="Aleatorio">🔀</button><button class="mb" data-a="off" title="Guardar para escuchar sin conexión" aria-label="Guardar canciones para escuchar sin conexión">⬇</button>` : ''}
       ${puede ? `${!lleno && (p.grupal || cs.some(c => c.origen !== false) || conSubidas < 5) ? '<button class="mb" data-a="add">＋ Subir</button>' : ''}<button class="mb" data-a="exi">＋ Ya subida</button>` : ''}${mia ? `<button class="mb" data-a="priv">${p.privada ? '🔓 Hacer pública' : '🔒 Hacer privada'}</button>` : ''}${mia || adm ? `<button class="mb red" data-a="del">Borrar</button>` : ''}</div>
       ${cs.map((c, i) => `<div class="tr${ocultas.has(c.id) ? ' oculta' : ''}${actual && actual.id === c.id ? ' sona' : ''}" data-c="${c.id}"><span class="n">${i + 1}</span><div class="t"><b>${esc(c.titulo)}</b><small>${esc(c.artista)}${c.artista && c.autor ? ' · ' : ''}${p.grupal && c.autor ? 'añadida por ' + esc(c.autor) : ''} ${fmt(c.dur)}</small></div>
         <button data-a="fav" title="${esFav(c) ? 'Quitar de favoritas' : 'Añadir a favoritas'}">${esFav(c) ? '♥' : '♡'}</button><button class="q" data-a="q" title="Añadir a la cola">☰＋</button><button data-a="hide" title="${ocultas.has(c.id) ? 'Volver a mostrar' : 'Ocultar solo para mí'}">${ocultas.has(c.id) ? '👁' : '🙈'}</button>${adm || (yo && (c.miembro_id === yo || mia)) ? '<button data-a="rm" title="Quitar">✕</button>' : ''}</div>`).join('') || '<div class="vacia">Vacía por ahora.</div>'}</section>`; }).join('');
+  pintaDescargas();
   const nOc = ocultas.size; $('oculNote').hidden = !nOc; $('oculNote').textContent = nOc ? `Tienes ${nOc} canción${nOc > 1 ? 'es' : ''} oculta${nOc > 1 ? 's' : ''} solo para ti (🙈 en la lista). No suenan en tu reproductor.` : '';
 }
 
@@ -587,24 +635,32 @@ $('lista').addEventListener('click', async e => {
     else { const r = await sb.rpc('musica_cancion_borrar', { p_token: tokenActual(), p_id: c.id }); if (r.data !== 'ok') return toast(MSG[r.data] || 'No se pudo quitar.'); }
     if (c.origen !== false) await limpiaHuerfanos([c.path]); toast(c.origen !== false ? 'Canción quitada (y borrada si estaba en otras playlists).' : 'Canción quitada.'); carga(); }
   else if (a === 'off'){
-    b.disabled = true; let n = 0;
+    if (descargasEnCurso.has(p.id)) return;
+    // El navegador puede rechazarlo; en ese caso las descargas siguen funcionando.
+    try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+    const songs = cancs(p.id);
+    descargasEnCurso.add(p.id);
+    pintaDescargas();
+    let n = 0;
     try {
       const cache = await caches.open('musica-v1');
-      for (const song of cancs(p.id)){
+      for (const song of songs){
         const u = url(song.path);
         try {
           if (!await cache.match(u)){
             const response = await fetch(u);
-            if (!response.ok) continue;
+            if (!response.ok || response.status !== 200) continue;
             await cache.put(u, response);
           }
-          b.textContent = '⬇ ' + ++n;
+          ++n;
+          urlsGuardadas?.add(u);
+          pintaDescargas();
         } catch { /* Continúa con el resto si falla una pista. */ }
       }
-      await window.moonOffline?.remember(PL, CA, url, yo);
-      toast(n ? `${n} de ${cancs(p.id).length} canciones guardadas sin conexión.` : 'No se pudo guardar ninguna canción.');
+      const indexado = catalogoCompleto && tokenCatalogo === tokenActual() && await window.moonOffline?.remember(PL, CA, url, yo);
+      toast(n ? `${n} de ${songs.length} canciones guardadas.${indexado ? '' : ' No se pudo actualizar la lista sin conexión. Reintenta con buena conexión.'}` : 'No se pudo guardar ninguna canción.');
     } catch { toast('No se pudo guardar sin conexión.'); }
-    finally { b.disabled = false; b.textContent = n ? '✓' : '⬇'; }
+    finally { descargasEnCurso.delete(p.id); await actualizaDescargas(); }
   }
 });
 $('bShuf').onclick = () => { const l = publicas(); if (!l.length) return toast('No hay canciones públicas.'); for (let i = l.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
@@ -656,7 +712,8 @@ let ip = null; window.addEventListener('beforeinstallprompt', e => { e.preventDe
 $('instBtn').onclick = async () => { if (ip){ ip.prompt(); ip = null; $('instBtn').hidden = true; } };
 
 (async () => {
-  const pf = tokenActual() ? await miPerfil() : null; yo = pf && pf.id; nombre = (pf && pf.nombres && pf.nombres[0]) || '';
+  tokenSesion = tokenActual();
+  const pf = tokenSesion ? await miPerfil() : null; yo = pf && pf.id; nombre = (pf && pf.nombres && pf.nombres[0]) || '';
   $('nuevaBtn').hidden = !yo; $('sinCarnet').hidden = !!yo; await perfilMus(); await carga(); restaura(); conecta();
 })();
 </script>

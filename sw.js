@@ -18,7 +18,7 @@ self.addEventListener('notificationclick', (e) => {
   }));
 });
 
-// Música: guarda el audio en caché (sin conexión) y responde a Range para poder avanzar/retroceder.
+// Música: conserva la caché de descargas entre versiones (sin conexión) y responde a Range para poder avanzar/retroceder.
 const MC = 'musica-v1';
 async function rango(req, res){
   const r = req.headers.get('range'); if (!r || !res) return res;
@@ -27,6 +27,7 @@ async function rango(req, res){
   return new Response(b.slice(i, f + 1), { status: 206, headers: { 'Content-Type': b.type || 'audio/mpeg', 'Content-Range': `bytes ${i}-${f}/${b.size}`, 'Content-Length': f - i + 1, 'Accept-Ranges': 'bytes' } });
 }
 const MUSIC_PAGE = new URL('musica.html', self.registration.scope);
+// No cambiar la clave anterior: actualizar la interfaz no debe borrar el audio descargado.
 const MUSIC_SHELL = 'moonlight-musica-shell-v1';
 const MUSIC_FILES = ['musica.html', 'css/styles.css', 'luna.jpg', 'favicon.png', 'manifest.webmanifest',
   'js/musica-offline.js', 'js/supabase-sesion.js', 'js/carnet.js', 'js/musica-audio.js'];
