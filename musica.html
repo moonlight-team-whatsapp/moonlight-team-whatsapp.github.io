@@ -642,6 +642,7 @@ $('lista').addEventListener('click', async e => {
     descargasEnCurso.add(p.id);
     pintaDescargas();
     let n = 0;
+    let sinEspacio = false;
     try {
       const cache = await caches.open('musica-v1');
       for (const song of songs){
@@ -650,7 +651,12 @@ $('lista').addEventListener('click', async e => {
           if (!await cache.match(u)){
             const response = await fetch(u);
             if (!response.ok || response.status !== 200) continue;
-            await cache.put(u, response);
+            try {
+              await cache.put(u, response);
+            } catch (error) {
+              if (error?.name === 'QuotaExceededError') sinEspacio = true;
+              continue;
+            }
           }
           ++n;
           urlsGuardadas?.add(u);
@@ -658,7 +664,10 @@ $('lista').addEventListener('click', async e => {
         } catch { /* Continúa con el resto si falla una pista. */ }
       }
       const indexado = catalogoCompleto && tokenCatalogo === tokenActual() && await window.moonOffline?.remember(PL, CA, url, yo);
-      toast(n ? `${n} de ${songs.length} canciones guardadas.${indexado ? '' : ' No se pudo actualizar la lista sin conexión. Reintenta con buena conexión.'}` : 'No se pudo guardar ninguna canción.');
+      const resultado = n ? `${n} de ${songs.length} canciones guardadas.` : 'No se pudo guardar ninguna canción.';
+      const avisoEspacio = sinEspacio ? ' Sin espacio para más descargas.' : '';
+      const avisoIndice = n && !indexado ? ' No se pudo actualizar la lista sin conexión. Reintenta con buena conexión.' : '';
+      toast(resultado + avisoEspacio + avisoIndice);
     } catch { toast('No se pudo guardar sin conexión.'); }
     finally { descargasEnCurso.delete(p.id); await actualizaDescargas(); }
   }
